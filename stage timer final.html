@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>발표 타이머 & 메시지 보드</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 16px 40px; /* 아래쪽은 컨트롤 바 때문에 약간 여유 */
+      overflow: hidden;
+    }
+
+    #layout {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .section {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      position: relative;
+      padding-bottom: 18px; /* 폰트 조절 버튼 공간 */
+    }
+
+    /* 기본 높이 비율: 현재시간 : 타이머 : 메시지 = 1 : 1 : 2 */
+    .section.current-time {
+      flex: 1;
+    }
+    .section.timer {
+      flex: 1;
+    }
+    .section.message {
+      flex: 2;
+    }
+
+    /* 오전/오후 라벨 (시계 위) */
+    #ampmLabel {
+      font-size: 20px;
+      opacity: 0.7;
+      margin-bottom: -4px; /* 시계와 간격 좁게 */
+    }
+
+    #currentTime {
+      font-size: 56px;
+      font-weight: 600;
+      letter-spacing: 2px;
+    }
+
+    #timerDisplay {
+      font-size: 120px;
+      font-weight: 700;
+      letter-spacing: 4px;
+      margin-top: 8px;
+      opacity: 0.4; /* 기본은 정지 상태(흐리게) */
+      transition: opacity 0.2s ease;
+    }
+
+    /* 타이머 상태 클래스 */
+    #timerDisplay.timer-active {
+      opacity: 1;
+    }
+
+    #timerDisplay.timer-inactive {
+      opacity: 0.4;
+    }
+
+    /* 일반 카운트다운 경고 색상 */
+    .timer-warning {
+      color: #ffc107;
+    }
+
+    .timer-danger {
+      color: #ff5252;
+    }
+
+    /* 오버타임(음수) 텍스트 색상 */
+    .timer-overtime {
+      color: #ff5252;
+    }
+
+    /* 오버타임 시 서서히 깜빡이는 애니메이션 */
+    #timerDisplay.timer-overtime-blink {
+      animation: timerOverBlink 1.2s ease-in-out infinite;
+    }
+
+    @keyframes timerOverBlink {
+      0%   { opacity: 0.4; }
+      50%  { opacity: 1; }
+      100% { opacity: 0.4; }
+    }
+
+    /* 00:00에서 3초 동안 깜빡이는 애니메이션 (딱 3초 유지용) */
+    #timerDisplay.timer-zero-blink {
+      animation: timerZeroBlink 0.5s steps(1, start) 6; /* 0.5s * 6 = 3초 */
+    }
+
+    @keyframes timerZeroBlink {
+      0%   { opacity: 1; }
+      50%  { opacity: 0; }
+      100% { opacity: 1; }
+    }
+
+    #messageDisplay {
+      font-size: 64px;
+      font-weight: 600;
+      word-break: keep-all;
+      line-height: 1.3;
+      min-height: 1.3em;
+      padding: 8px 24px;
+      opacity: 1;
+      color: #ffffff; /* 기본 흰색 */
+      white-space: pre-line; /* 줄바꿈 표현 */
+    }
+
+    .font-controls {
+      position: absolute;
+      bottom: 0;
+      right: 8px;
+      display: flex;
+      gap: 4px;
+      opacity: 0.7;
+      font-size: 10px;
+    }
+
+    .font-controls button {
+      padding: 2px 6px;
+      font-size: 10px;
+    }
+
+    .divider {
+      height: 4px;
+      background: #222;
+      margin: 4px 0;
+      cursor: row-resize;
+      border-radius: 2px;
+      position: relative;
+    }
+
+    .divider::before {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 60px;
+      height: 2px;
+      background: rgba(255, 255, 255, 0.35);
+      border-radius: 2px;
+    }
+
+    .divider.active {
+      background: #444;
+    }
+
+    /* 단축키 안내 줄 */
+    .shortcut-hints {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 42px; /* 컨트롤 바(40px) 바로 위 */
+      padding: 2px 12px;
+      font-size: 10px;
+      opacity: 0.25;
+      text-align: left;
+      pointer-events: none;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* 하단 컨트롤 바 */
+    .controls-bar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 40px;
+      background: rgba(0, 0, 0, 0.9);
+      border-top: 1px solid rgba(255, 255, 255, 0.2);
+      display: flex;
+      align-items: center;
+      padding: 4px 12px;
+      gap: 8px;
+      font-size: 12px;
+      z-index: 10;
+    }
+
+    .controls-bar .group-label {
+      opacity: 0.7;
+      margin-right: 4px;
+      white-space: nowrap;
+    }
+
+    .controls-bar .button-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      border: 1px solid rgba(255, 255, 255, 0.4);
+      background: #111;
+      color: #fff;
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.05s;
+      white-space: nowrap;
+    }
+
+    button:hover {
+      background: #222;
+    }
+
+    button:active {
+      transform: scale(0.97);
+    }
+
+    button.primary {
+      border-color: #4caf50;
+    }
+
+    button.danger {
+      border-color: #ff5252;
+    }
+
+    button.warning {
+      border-color: #ffc107;
+    }
+
+    .message-input-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .message-input-row textarea {
+      flex: 1;
+      min-width: 80px;
+      padding: 4px 6px;
+      font-size: 11px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: #111;
+      color: #fff;
+      resize: none;
+      height: 30px;  /* 기본 높이: 2~3줄 정도 */
+      line-height: 1.3;
+    }
+
+    /* 메시지 애니메이션 */
+    .message-enter {
+      animation: messageEnter 0.25s ease-out;
+    }
+
+    .message-fade-out {
+      animation: messageFadeOut 0.2s ease-out forwards;
+    }
+
+    .message-shake {
+      animation: messageShake 0.45s ease-in-out 4;
+    }
+
+    @keyframes messageEnter {
+      0% {
+        transform: scale(0.9);
+        opacity: 0;
+      }
+      60% {
+        transform: scale(1.06);
+        opacity: 1;
+      }
+      100% {
+        transform: scale(1);
+        opacity: 1;
+      }
+    }
+
+    @keyframes messageFadeOut {
+      0% {
+        opacity: 1;
+      }
+      100% {
+        opacity: 0;
+      }
+    }
+
+    @keyframes messageShake {
+      0%   { transform: translateX(0); }
+      20%  { transform: translateX(-10px); }
+      40%  { transform: translateX(10px); }
+      60%  { transform: translateX(-8px); }
+      80%  { transform: translateX(8px); }
+      100% { transform: translateX(0); }
+    }
+
+    @media (max-width: 900px) {
+      #currentTime { font-size: 32px; }
+      #ampmLabel { font-size: 14px; }
+      #timerDisplay { font-size: 72px; }
+      #messageDisplay { font-size: 36px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="layout">
+    <!-- 현재 시간 섹션 (오전/오후 라벨 + 시계) -->
+    <div class="section current-time" id="section-current">
+      <div id="ampmLabel">오전</div>
+      <div id="currentTime">00:00:00</div>
+      <div class="font-controls">
+        <button onclick="changeFontSize('currentTime', -4)">A-</button>
+        <button onclick="changeFontSize('currentTime', 4)">A+</button>
+      </div>
+    </div>
+
+    <div class="divider" data-top="section-current" data-bottom="section-timer"></div>
+
+    <!-- 타이머 -->
+    <div class="section timer" id="section-timer">
+      <div id="timerDisplay" class="timer-inactive">00:00</div>
+      <div class="font-controls">
+        <button onclick="changeFontSize('timerDisplay', -6)">A-</button>
+        <button onclick="changeFontSize('timerDisplay', 6)">A+</button>
+      </div>
+    </div>
+
+    <div class="divider" data-top="section-timer" data-bottom="section-message"></div>
+
+    <!-- 메시지 보드 -->
+    <div class="section message" id="section-message">
+      <div id="messageDisplay"></div>
+      <div class="font-controls">
+        <button onclick="changeFontSize('messageDisplay', -6)">A-</button>
+        <button onclick="changeFontSize('messageDisplay', 6)">A+</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 단축키 안내 줄 -->
+  <div class="shortcut-hints">
+    단축키: ⌘+Enter 적용 · ⌘+⌫ 지우기 · ⌘+1/2/3 색상 · ⌘+0 흔들기 · ⌘+↑/↓ ±1분 · ⌘+← 리셋 · ⌘+→ 시작/정지
+  </div>
+
+  <!-- 하단 컨트롤 바 -->
+  <div class="controls-bar">
+    <span class="group-label">타이머</span>
+    <div class="button-row">
+      <button onclick="setPreset(10)">10분</button>
+      <button onclick="setPreset(5)">5분</button>
+      <button onclick="setPreset(1)">1분</button>
+      <button class="primary" onclick="startTimer()">START</button>
+      <button class="warning" onclick="stopTimer()">STOP</button>
+      <button class="danger" onclick="resetTimer()">RESET</button>
+    </div>
+
+    <span class="group-label" style="margin-left:10px;">메시지</span>
+    <div class="message-input-row">
+      <textarea
+        id="messageInput"
+        placeholder="무대용 메시지 입력 (최대 3줄 정도)..."
+      ></textarea>
+      <button onclick="applyMessage()">적용</button>
+      <button onclick="clearMessage()">지우기</button>
+    </div>
+
+    <!-- 메시지 색상 & 흔들기 컨트롤 -->
+    <div class="button-row" style="margin-left:8px;">
+      <button onclick="setMessageColor('white')">흰색</button>
+      <button onclick="setMessageColor('yellow')">노랑</button>
+      <button onclick="setMessageColor('red')">빨강</button>
+      <button onclick="shakeMessage()">흔들기</button>
+    </div>
+  </div>
+
+  <script>
+    // === 현재 시간 표시 (12시간제 + 위에 오전/오후 고정) ===
+    function updateCurrentTime() {
+      const now = new Date();
+      let hh = now.getHours();
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const ss = String(now.getSeconds()).padStart(2, "0");
+
+      const isPM = hh >= 12;
+      const ampmLabel = isPM ? "오후" : "오전";
+
+      hh = hh % 12;
+      if (hh === 0) hh = 12;
+      const hhStr = String(hh).padStart(2, "0");
+
+      document.getElementById("ampmLabel").textContent = ampmLabel;
+      document.getElementById("currentTime").textContent =
+        `${hhStr}:${mm}:${ss}`;
+    }
+    updateCurrentTime();
+    setInterval(updateCurrentTime, 1000);
+
+    // === 타이머 로직 ===
+    let timerTotalSeconds = 0;   // 프리셋 기준 전체 길이
+    let remainingSeconds = 0;    // 남은 시간 (음수면 초과시간)
+    let timerIntervalId = null;
+    let zeroBlinkTimeoutId = null;
+    let isZeroBlinking = false;
+
+    function setTimerRunning(isRunning) {
+      const display = document.getElementById("timerDisplay");
+      display.classList.remove("timer-active", "timer-inactive");
+      display.classList.add(isRunning ? "timer-active" : "timer-inactive");
+    }
+
+    function clearTimerAnimations() {
+      const display = document.getElementById("timerDisplay");
+      display.classList.remove("timer-zero-blink", "timer-overtime-blink");
+    }
+
+    function updateTimerDisplay() {
+      const display = document.getElementById("timerDisplay");
+      const isOvertime = remainingSeconds < 0;
+
+      let absSeconds = Math.abs(remainingSeconds);
+      const minutes = Math.floor(absSeconds / 60);
+      const seconds = absSeconds % 60;
+      const prefix = isOvertime ? "-" : "";
+
+      display.textContent =
+        prefix +
+        String(minutes).padStart(2, "0") +
+        ":" +
+        String(seconds).padStart(2, "0");
+
+      // 색상 상태 초기화
+      display.classList.remove("timer-warning", "timer-danger", "timer-overtime");
+
+      if (isOvertime) {
+        // 00:00 지나서 음수 구간: 항상 빨간색
+        display.classList.add("timer-overtime");
+      } else {
+        // 아직 0 이상일 때만 경고/위험 색상
+        if (remainingSeconds <= 60 && remainingSeconds > 0) {
+          display.classList.add("timer-danger");
+        } else if (remainingSeconds <= 180 && remainingSeconds > 60) {
+          display.classList.add("timer-warning");
+        }
+      }
+    }
+
+    function startZeroBlink() {
+      const display = document.getElementById("timerDisplay");
+      isZeroBlinking = true;
+
+      clearTimerAnimations();
+      display.classList.add("timer-zero-blink", "timer-active");
+
+      // 3초(0.5s * 6) 후에 오버타임으로 전환
+      zeroBlinkTimeoutId = setTimeout(() => {
+        display.classList.remove("timer-zero-blink");
+        isZeroBlinking = false;
+
+        // 오버타임 시작을 -00:03에서 시작
+        remainingSeconds = -3;
+        updateTimerDisplay();
+
+        display.classList.add("timer-overtime-blink", "timer-active");
+
+        // 오버타임 타이머 재시작
+        timerIntervalId = setInterval(() => {
+          remainingSeconds--;
+          updateTimerDisplay();
+        }, 1000);
+      }, 3000);
+    }
+
+    function coreTimerTick() {
+      // 00:00 도달을 체크하기 위해 먼저 감소
+      remainingSeconds--;
+
+      if (remainingSeconds === 0) {
+        // 정확히 00:00에 도달했을 때
+        updateTimerDisplay(); // 00:00 표시
+        clearInterval(timerIntervalId);
+        timerIntervalId = null;
+        startZeroBlink();
+      } else {
+        updateTimerDisplay();
+      }
+    }
+
+    function setPreset(min) {
+      stopTimer(); // 우선 멈춤 및 상태 정리
+      timerTotalSeconds = min * 60;
+      remainingSeconds = timerTotalSeconds;
+      updateTimerDisplay();
+      setTimerRunning(false);
+    }
+
+    function startTimer() {
+      const display = document.getElementById("timerDisplay");
+
+      // 00:00 깜빡이는 중일 땐 굳이 다시 스타트 안 함
+      if (isZeroBlinking) return;
+
+      // 이미 동작 중이면 무시
+      if (timerIntervalId != null) return;
+
+      // 프리셋이 안되어 있고 남은 시간도 없으면 기본 10분
+      if (timerTotalSeconds === 0 && remainingSeconds === 0) {
+        timerTotalSeconds = 10 * 60;
+        remainingSeconds = timerTotalSeconds;
+      }
+
+      // 아직 한 번도 안 돌았는데 remainingSeconds가 0인 경우, 프리셋 값으로 세팅
+      if (remainingSeconds === 0) {
+        remainingSeconds = timerTotalSeconds;
+      }
+
+      // 음수 상태에서 다시 스타트하면 그대로 오버타임 계속
+      clearTimerAnimations();
+      if (remainingSeconds < 0) {
+        display.classList.add("timer-overtime-blink");
+      }
+
+      timerIntervalId = setInterval(coreTimerTick, 1000);
+      setTimerRunning(true);
+    }
+
+    function stopTimer() {
+      const display = document.getElementById("timerDisplay");
+
+      if (timerIntervalId != null) {
+        clearInterval(timerIntervalId);
+        timerIntervalId = null;
+      }
+      if (zeroBlinkTimeoutId != null) {
+        clearTimeout(zeroBlinkTimeoutId);
+        zeroBlinkTimeoutId = null;
+      }
+
+      isZeroBlinking = false;
+      clearTimerAnimations();
+      setTimerRunning(false);
+
+      // 오버타임이든 아니든, 현재 값은 그대로 유지
+      // (필요하다면 여기서 updateTimerDisplay() 다시 호출 가능)
+    }
+
+    function resetTimer() {
+      stopTimer();
+      remainingSeconds = timerTotalSeconds;
+      updateTimerDisplay();
+    }
+
+    // 타이머 시간 1분 단위 조정 (±60초)
+    function adjustTimerSeconds(delta) {
+      // 아직 설정 안 됐는데 증가시키면 0에서 시작
+      if (timerTotalSeconds === 0 && remainingSeconds === 0 && delta > 0) {
+        timerTotalSeconds = delta;
+        remainingSeconds = delta;
+      } else {
+        timerTotalSeconds = Math.max(0, timerTotalSeconds + delta);
+        remainingSeconds = remainingSeconds + delta;
+      }
+      updateTimerDisplay();
+    }
+
+    // 초기 상태 표시
+    remainingSeconds = 0;
+    updateTimerDisplay();
+    setTimerRunning(false);
+
+    // === 메시지 보드 ===
+    const messageDisplay = document.getElementById("messageDisplay");
+    const messageInput = document.getElementById("messageInput");
+
+    function applyMessage() {
+      messageDisplay.classList.remove("message-fade-out", "message-shake");
+      // 애니메이션 재시작용 강제 리플로우
+      void messageDisplay.offsetWidth;
+      messageDisplay.textContent = messageInput.value;
+      messageDisplay.classList.add("message-enter");
+    }
+
+    function clearMessage() {
+      messageInput.value = "";
+      messageDisplay.classList.remove("message-enter", "message-shake");
+      // 애니메이션 재시작용 강제 리플로우
+      void messageDisplay.offsetWidth;
+      messageDisplay.classList.add("message-fade-out");
+    }
+
+    // 메시지 색상 변경
+    function setMessageColor(color) {
+      if (color === "white") {
+        messageDisplay.style.color = "#ffffff";
+      } else if (color === "yellow") {
+        messageDisplay.style.color = "#ffc107";
+      } else if (color === "red") {
+        messageDisplay.style.color = "#ff5252";
+      }
+    }
+
+    // 메시지 흔들기 애니메이션
+    function shakeMessage() {
+      if (!messageDisplay.textContent) return; // 메시지 없으면 무시
+      messageDisplay.classList.remove("message-shake");
+      // 애니메이션 재시작용 강제 리플로우
+      void messageDisplay.offsetWidth;
+      messageDisplay.classList.add("message-shake");
+    }
+
+    // 메시지 애니메이션 종료 후 처리
+    messageDisplay.addEventListener("animationend", (e) => {
+      if (e.animationName === "messageEnter") {
+        messageDisplay.classList.remove("message-enter");
+      }
+      if (e.animationName === "messageFadeOut") {
+        messageDisplay.textContent = "";
+        messageDisplay.classList.remove("message-fade-out");
+        messageDisplay.style.opacity = 1;
+      }
+      if (e.animationName === "messageShake") {
+        messageDisplay.classList.remove("message-shake");
+      }
+    });
+
+    // === 폰트 크기 조절 ===
+    function changeFontSize(elementId, delta) {
+      const el = document.getElementById(elementId);
+      const style = window.getComputedStyle(el);
+      const current = parseFloat(style.fontSize);
+      let next = current + delta;
+      const min = 16;
+      const max = 200;
+      if (next < min) next = min;
+      if (next > max) next = max;
+      el.style.fontSize = next + "px";
+    }
+
+    // === 섹션 높이 드래그 조절 ===
+    let isDragging = false;
+    let dragInfo = null;
+
+    function onDividerMouseDown(e) {
+      const divider = e.currentTarget;
+      const topId = divider.getAttribute("data-top");
+      const bottomId = divider.getAttribute("data-bottom");
+      const topEl = document.getElementById(topId);
+      const bottomEl = document.getElementById(bottomId);
+
+      const topRect = topEl.getBoundingClientRect();
+      const bottomRect = bottomEl.getBoundingClientRect();
+
+      isDragging = true;
+      divider.classList.add("active");
+      dragInfo = {
+        divider,
+        topEl,
+        bottomEl,
+        startY: e.clientY,
+        topHeight: topRect.height,
+        bottomHeight: bottomRect.height
+      };
+
+      document.addEventListener("mousemove", onDividerMouseMove);
+      document.addEventListener("mouseup", onDividerMouseUp);
+    }
+
+    function onDividerMouseMove(e) {
+      if (!isDragging || !dragInfo) return;
+      const deltaY = e.clientY - dragInfo.startY;
+      let newTop = dragInfo.topHeight + deltaY;
+      let newBottom = dragInfo.bottomHeight - deltaY;
+
+      const minHeight = 60;
+      if (newTop < minHeight) {
+        newBottom -= (minHeight - newTop);
+        newTop = minHeight;
+      }
+      if (newBottom < minHeight) {
+        newTop -= (minHeight - newBottom);
+        newBottom = minHeight;
+      }
+
+      dragInfo.topEl.style.flex = `0 0 ${newTop}px`;
+      dragInfo.bottomEl.style.flex = `0 0 ${newBottom}px`;
+    }
+
+    function onDividerMouseUp() {
+      if (!isDragging || !dragInfo) return;
+      dragInfo.divider.classList.remove("active");
+      isDragging = false;
+      dragInfo = null;
+      document.removeEventListener("mousemove", onDividerMouseMove);
+      document.removeEventListener("mouseup", onDividerMouseUp);
+    }
+
+    // 모든 divider에 이벤트 연결
+    document.querySelectorAll(".divider").forEach(divider => {
+      divider.addEventListener("mousedown", onDividerMouseDown);
+    });
+
+    // === 메시지 입력창 단축키 (⌘+Enter = 적용, ⌘+Backspace = 지우기) ===
+    messageInput.addEventListener("keydown", (e) => {
+      // Mac 기준: metaKey가 Command
+      if (e.metaKey && e.key === "Enter") {
+        e.preventDefault();
+        applyMessage();
+      }
+      if (e.metaKey && e.key === "Backspace") {
+        e.preventDefault();
+        clearMessage();
+      }
+    });
+
+    // === 전역 단축키: 컬러 & 흔들기 & 타이머 조정 ===
+    window.addEventListener("keydown", (e) => {
+      if (!e.metaKey) return; // Command 조합만 처리
+
+      // 컬러 지정
+      if (e.key === "1") {
+        e.preventDefault();
+        setMessageColor("white");
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        setMessageColor("yellow");
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        setMessageColor("red");
+        return;
+      }
+
+      // 흔들기
+      if (e.key === "0") {
+        e.preventDefault();
+        shakeMessage();
+        return;
+      }
+
+      // 타이머 ±1분 (위/아래)
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        adjustTimerSeconds(60);
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        adjustTimerSeconds(-60);
+        return;
+      }
+
+      // 타이머 리셋 (왼쪽)
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        resetTimer();
+        return;
+      }
+
+      // 타이머 시작/정지 토글 (오른쪽)
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        if (timerIntervalId) {
+          stopTimer();
+        } else {
+          startTimer();
+        }
+        return;
+      }
+    });
+  </script>
+</body>
+</html>
